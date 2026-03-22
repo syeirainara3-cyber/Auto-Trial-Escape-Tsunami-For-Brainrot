@@ -1,0 +1,215 @@
+-- // Escape Tsunami For Brainrots - Custom Auto Tower Trial Script (2026 Edition)
+-- // Dibuat modular supaya gampang diedit, panjang tapi rapi
+-- // Features: Auto Tower Trial, Godmode, Remove Wave Damage, Auto Submit Best Brainrot, Rarity Filter, Teleport Safe, Fly, dll
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+
+-- // Anti-kick / heartbeat spoof basic (bisa ditambah kalau sering kick)
+local mt = getrawmetatable(game)
+local oldNamecall = mt.__namecall
+setreadonly(mt, false)
+mt.__namecall = newcclosure(function(self, ...)
+    local method = getnamecallmethod()
+    if method == "Kick" or method == "kick" then
+        return -- block kick
+    end
+    return oldNamecall(self, ...)
+end)
+setreadonly(mt, true)
+
+-- // Variables utama
+getgenv().Settings = {
+    AutoTowerTrial = false,
+    Godmode = false,
+    RemoveTsunami = false,
+    Fly = false,
+    FlySpeed = 50,
+    AutoSubmitBest = true,
+    RarityPriority = {"Mythical", "Divine", "Celestial", "Secret", "Infinity", "Legendary", "Epic", "Rare", "Uncommon", "Common"}, -- urutan prioritas
+    DepositLimit = 10, -- max brainrot submit per round
+    TweenSpeed = 150, -- kecepatan teleport/tween
+    SafeZoneCFrame = CFrame.new(0, 100, 0), -- ubah ke posisi safezone lo (bisa auto detect nanti)
+    DebugMode = true -- print info ke console
+}
+
+-- // GUI Library (contoh pake simple Rayfield atau custom, disini pake basic Drawing + toggle via keybind)
+-- Kalau lo punya Rayfield/Synapse UI, ganti bagian ini
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/violin-suzutsuki/LinoriaLib/main/Library.lua"))() -- atau pake library lain
+local Window = Library:CreateWindow("ETFB Auto Tower Trial - Custom")
+
+local TabMain = Window:CreateTab("Main Farm")
+local TabTower = Window:CreateTab("Tower Trial")
+local TabMisc = Window:CreateTab("Misc")
+
+-- // Fungsi bantu
+local function Notify(title, text)
+    Library:Notify(text, title, 5)
+end
+
+local function GetBrainrots()
+    local brainrots = {}
+    -- asumsi brainrot disimpan di player folder atau workspace, lo harus inspect game dulu
+    -- contoh path umum: workspace.Brainrots atau LocalPlayer.PlayerGui.Inventory...
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("Model") and v:FindFirstChild("Rarity") and table.find(Settings.RarityPriority, v.Rarity.Value) then
+            table.insert(brainrots, v)
+        end
+    end
+    -- sort by rarity priority
+    table.sort(brainrots, function(a, b)
+        local ra = table.find(Settings.RarityPriority, a.Rarity.Value) or 999
+        local rb = table.find(Settings.RarityPriority, b.Rarity.Value) or 999
+        return ra < rb
+    end)
+    return brainrots
+end
+
+local function TeleportTo(pos)
+    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+        local hrp = LocalPlayer.Character.HumanoidRootPart
+        local tweenInfo = TweenInfo.new((hrp.Position - pos.Position).Magnitude / Settings.TweenSpeed, Enum.EasingStyle.Linear)
+        local tween = TweenService:Create(hrp, tweenInfo, {CFrame = pos})
+        tween:Play()
+        tween.Completed:Wait()
+    end
+end
+
+local function GodmodeToggle(state)
+    if state then
+        -- contoh godmode sederhana (bisa diubah ke noclip + no damage)
+        if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+            LocalPlayer.Character.Humanoid.MaxHealth = math.huge
+            LocalPlayer.Character.Humanoid.Health = math.huge
+        end
+        -- hook damage kalau ada
+    else
+        -- reset kalau mati
+    end
+end
+
+local function RemoveTsunamiDamage()
+    -- cari part tsunami / water damage di workspace
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v.Name:lower():find("tsunami") or v.Name:lower():find("wave") or v.Name:lower():find("water") then
+            if v:IsA("BasePart") then
+                v.CanTouch = false
+                v.Transparency = 0.7 -- optional visual
+            end
+        end
+    end
+end
+
+-- // Auto Tower Trial Loop (inti script)
+local TowerConnection
+TabTower:CreateToggle("Auto Tower Trial", nil, function(state)
+    Settings.AutoTowerTrial = state
+    if state then
+        Notify("Tower Trial", "Auto Tower Trial Activated!")
+        TowerConnection = RunService.Heartbeat:Connect(function()
+            if not Settings.AutoTowerTrial then return end
+            
+            -- Godmode on kalau toggle nyala
+            if Settings.Godmode then GodmodeToggle(true) end
+            
+            -- Remove tsunami kalau nyala
+            if Settings.RemoveTsunami then RemoveTsunamiDamage() end
+            
+            -- Cari tower portal / submission area (lo harus tau nama partnya, misal "TowerSubmit" atau "DepositPad")
+            local submitPart = workspace:FindFirstChild("TowerSubmit", true) or workspace:FindFirstChild("Deposit", true)
+            if submitPart then
+                TeleportTo(submitPart.CFrame + Vector3.new(0, 5, 0))
+            end
+            
+            -- Ambil brainrot terbaik
+            local brainrots = GetBrainrots()
+            local submitted = 0
+            
+            for _, br in ipairs(brainrots) do
+                if submitted >= Settings.DepositLimit then break end
+                
+                -- teleport ke brainrot kalau jauh
+                if (br.PrimaryPart.Position - LocalPlayer.Character.HumanoidRootPart.Position).Magnitude > 20 then
+                    TeleportTo(br.PrimaryPart.CFrame)
+                    task.wait(0.3)
+                end
+                
+                -- simulasi submit (fire proximity prompt atau remote event)
+                local prompt = br:FindFirstChildOfClass("ProximityPrompt")
+                if prompt then
+                    fireproximityprompt(prompt)
+                else
+                    -- kalau pake remote, contoh:
+                    -- game.ReplicatedStorage.Remotes.SubmitBrainrot:FireServer(br)
+                end
+                
+                submitted = submitted + 1
+                task.wait(0.4) -- delay biar ga spam & detect kick
+            end
+            
+            if Settings.DebugMode then
+                print("Submitted: " .. submitted .. " brainrots | Best rarity: " .. (brainrots[1] and brainrots[1].Rarity.Value or "None"))
+            end
+        end)
+    else
+        if TowerConnection then TowerConnection:Disconnect() end
+        Notify("Tower Trial", "Auto Tower Trial Deactivated!")
+    end
+end)
+
+-- // Toggle lain (contoh)
+TabMain:CreateToggle("Godmode", nil, function(s) Settings.Godmode = s GodmodeToggle(s) end)
+TabMain:CreateToggle("Remove Tsunami Damage", nil, function(s) Settings.RemoveTsunami = s if s then RemoveTsunamiDamage() end end)
+TabMain:CreateToggle("Fly (Press RightCtrl)", nil, function(s)
+    Settings.Fly = s
+    if s then
+        local flying = false
+        local speed = Settings.FlySpeed
+        local keys = {W=false, S=false, A=false, D=false}
+        
+        UserInputService.InputBegan:Connect(function(input)
+            if input.KeyCode == Enum.KeyCode.W then keys.W = true end
+            if input.KeyCode == Enum.KeyCode.S then keys.S = true end
+            if input.KeyCode == Enum.KeyCode.A then keys.A = true end
+            if input.KeyCode == Enum.KeyCode.D then keys.D = true end
+            if input.KeyCode == Enum.KeyCode.RightControl then flying = not flying end
+        end)
+        
+        UserInputService.InputEnded:Connect(function(input)
+            if input.KeyCode == Enum.KeyCode.W then keys.W = false end
+            -- dst...
+        end)
+        
+        -- fly loop
+        spawn(function()
+            while Settings.Fly do
+                if flying and LocalPlayer.Character then
+                    local hrp = LocalPlayer.Character.HumanoidRootPart
+                    local moveDir = Vector3.new(0,0,0)
+                    if keys.W then moveDir = moveDir + workspace.CurrentCamera.CFrame.LookVector end
+                    if keys.S then moveDir = moveDir - workspace.CurrentCamera.CFrame.LookVector end
+                    if keys.A then moveDir = moveDir - workspace.CurrentCamera.CFrame.RightVector end
+                    if keys.D then moveDir = moveDir + workspace.CurrentCamera.CFrame.RightVector end
+                    hrp.Velocity = moveDir * speed * 10
+                end
+                task.wait()
+            end
+        end)
+    end
+end)
+
+TabTower:CreateSlider("Fly Speed", 10, 200, 1, Settings.FlySpeed, function(v) Settings.FlySpeed = v end)
+TabTower:CreateDropdown("Rarity Priority", Settings.RarityPriority, function(v) table.sort(Settings.RarityPriority, function(a,b) return table.find(v,a) < table.find(v,b) end) end) -- dummy
+TabTower:CreateSlider("Deposit Limit", 1, 50, 1, Settings.DepositLimit, function(v) Settings.DepositLimit = v end)
+
+-- // Tambah fitur lain sesuai kebutuhan
+-- misal: Auto Farm Lucky Block, Auto Collect Coin, Dupe, dll
+-- lo tinggal copy pattern loop + toggle di atas
+
+Notify("Custom Script Loaded", "Auto Tower Trial ready! Edit settings di GUI. Selamat farming brainrot mythical 🔥")
+
+-- // Save settings kalau mau (pake Http atau syn saveinstance kalau support)
